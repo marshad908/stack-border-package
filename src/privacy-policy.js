@@ -78,10 +78,14 @@ function namesProperNoun(text, name) {
   return false;
 }
 
+// Short forms that are ordinary words: every policy writes "Customer", so "Customer.io" needs its full name.
+const COMMON_WORD_SHORT_FORMS = new Set(['customer', 'mailbox', 'fly', 'judge', 'cal']);
+
 /** A vendor named like a domain ("bunny.net") is often written without it ("Bunny"). */
 function nameVariants(name) {
   const domainLike = /^([a-z0-9-]+)\.[a-z]{2,}$/i.exec(name);
-  return domainLike ? [name, domainLike[1][0].toUpperCase() + domainLike[1].slice(1)] : [name];
+  if (!domainLike || COMMON_WORD_SHORT_FORMS.has(domainLike[1].toLowerCase())) return [name];
+  return [name, domainLike[1][0].toUpperCase() + domainLike[1].slice(1)];
 }
 
 /** Ids of every vendor in the database that a text names, by product or by company. */

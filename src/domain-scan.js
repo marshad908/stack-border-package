@@ -6,6 +6,7 @@ import { plural } from './plural.js';
 import { safeFetch, normalizeDomain, FetchError } from './safe-fetch.js';
 import { extractUrls, resourceUrls, cspHosts, isOwnHost } from './hosts.js';
 import { checkPrivacyPolicy } from './privacy-policy.js';
+import { readContainers } from './gtm.js';
 
 export { extractUrls };
 
@@ -129,6 +130,9 @@ export async function collectDomainSignals(input, opts = {}) {
   let urls = [];
   let html = '';
   let privacyPolicy = null;
+  /** Tags found in the site's Google Tag Manager containers. */
+  let tagManagerTags = [];
+  let tagManagerUrls = [];
   /** Hosts the page loads from, for the "not in our database" list. */
   const seenHosts = [];
 
@@ -170,6 +174,22 @@ export async function collectDomainSignals(input, opts = {}) {
     if (bundleText) html += `\n${bundleText.slice(0, MAX_BUNDLE_TEXT)}`;
     progress({ id: 'scripts', label: 'Reading the site’s own scripts', status: 'done', detail: `${coverage.scripts} of ${plural(allOwnScripts.length, 'script file')} read` });
 
+    progress({ id: 'tags', label: 'Reading the tag manager', status: 'running' });
+    const gtm = await readContainers(html);
+    coverage.tagManager = { found: gtm.found, read: gtm.read };
+    tagManagerTags = gtm.tags;
+    tagManagerUrls = gtm.urls;
+    hosts.push(...gtm.hosts);
+    for (const { host } of gtm.hosts) seenHosts.push({ host, source: 'Google Tag Manager' });
+    progress({
+      id: 'tags',
+      label: 'Reading the tag manager',
+      status: gtm.read ? 'done' : 'skipped',
+      detail: gtm.found
+        ? `${gtm.read} of ${plural(gtm.found, 'Google Tag Manager container')} read, ${plural(new Set([...gtm.tags.map((t) => t.vendor), ...gtm.hosts.map((h) => h.host)]).size, 'tag destination')}`
+        : 'no Google Tag Manager on the homepage',
+    });
+
     progress({ id: 'policy', label: 'Reading the privacy policy', status: 'running' });
     privacyPolicy = await checkPrivacyPolicy(res.body, res.url);
     coverage.privacyPolicy = privacyPolicy.status;
@@ -193,7 +213,7 @@ export async function collectDomainSignals(input, opts = {}) {
     finalUrl: res?.url || null,
     httpStatus: res?.status ?? blocked?.status ?? null,
     tls: res?.tls ?? null,
-    signals: { ...dnsSignals, headers, urls, html, hosts },
+    signals: { ...dnsSignals, headers, urls, html, hosts, tagManagerTags, sourceUrls: tagManagerUrls },
     seenHosts,
     privacyPolicy,
     coverage,

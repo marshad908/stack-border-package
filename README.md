@@ -31,7 +31,7 @@ $ npx stackborder acme.example   # illustrative output for a fictional company
 - **No account and no API key.** It runs on your machine and has zero dependencies.
 - **Scan a website, a codebase, or both.** A public domain (DNS, HTTP headers, security policy, page scripts), a local repository (dependencies, API hosts in code, `.env.example` names, deploy configs), or both merged into one report.
 - **Honest about gaps.** Every report says what was checked and lists third-party domains it could not identify, instead of hiding them.
-- **A database of 202 vendors**, each with its headquarters, data-region options, subprocessor page and EU alternatives.
+- **A database of 211 vendors**, each with its headquarters, data-region options, subprocessor page and EU alternatives.
 - **Built for CI.** Use `--fail-under` to fail a build when a new US vendor lowers your score.
 - **EU AI Act hints.** AI SDKs it finds are listed as candidates for your AI system inventory.
 
@@ -100,6 +100,7 @@ Pin the version (`@0.1`) so a new release cannot break your pipeline without war
 | Nameservers, CNAME and reverse DNS | Cloudflare, Vercel, Netlify, AWS |
 | HTTP response headers | `cf-ray` → Cloudflare, `x-vercel-id` → Vercel |
 | Scripts, frames, images and preconnect hints on the homepage, and URLs inside up to 8 of the site's own script files | Stripe, Intercom, Google Analytics, PostHog EU |
+| Google Tag Manager containers the homepage loads (the public `gtm.js` file): the tags they run, including those that wait for cookie consent. Paused tags are skipped | Google Ads conversion tag, LinkedIn Insight, Microsoft Clarity |
 | `Content-Security-Policy` header, which lists every origin the site may load from, including scripts injected at runtime | `js.stripe.com`, `*.posthog.com` |
 | DNS TXT verification records | Reported as **likely**: they prove an account exists, not that data flows there |
 | npm, Python and PHP (Composer) dependencies | `@sentry/nextjs`, `openai`, `boto3`, `stripe/stripe-php` |
@@ -150,7 +151,7 @@ Every report says what it could and could not check:
 ```
 
 - **Unrecognized domains.** Third-party hosts the site loads from that match no vendor are listed instead of dropped (`report.unrecognized` in JSON).
-- **Coverage.** `report.coverage` records whether DNS answered, whether the homepage loaded or was blocked by an anti-bot check, how many script files were read, whether a CSP was present, whether the privacy policy could be read, and how many manifests, source files and env templates a repository scan read.
+- **Coverage.** `report.coverage` records whether DNS answered, whether the homepage loaded or was blocked by an anti-bot check, how many script files were read, how many Google Tag Manager containers were found and read, whether a CSP was present, whether the privacy policy could be read, and how many manifests, source files and env templates a repository scan read.
 - **Anti-bot pages are detected.** A challenge page is never scanned as if it were the real site; the report says the homepage was blocked.
 
 ## How the score works
@@ -251,7 +252,7 @@ Network and input problems throw a `FetchError` with a `code`:
 
 - Vendors used only on the server side (for example a database behind your API) are invisible to a domain scan. Add `--repo`.
 - A vendor that is not in the database is not scored. When the site loads from it, it is listed under unrecognized domains so you can check it.
-- Scripts that load only after a click or a cookie consent are not run; the CSP header and the site's own bundles usually still reveal them.
+- Scripts that load only after a click or a cookie consent are not run; Google Tag Manager containers, the CSP header and the site's own bundles usually still reveal them. Other tag managers (Tealium, Adobe Launch, server-side GTM) are not read.
 - Real `.env` files are never opened, so a vendor configured only there and nowhere in code or templates is not found.
 - Large repositories are read up to 4,000 source files (40 MB); the report says when that limit was reached.
 - The jurisdiction is the vendor company's headquarters. Contracts, data-processing agreements and transfer mechanisms are out of scope.

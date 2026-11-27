@@ -157,6 +157,7 @@ function describeCoverage(coverage = {}) {
     else if (coverage.homepage === 'blocked') parts.push(out.yellow('homepage blocked by an anti-bot check'));
     else parts.push(out.yellow('homepage unreachable'));
     parts.push(coverage.csp ? 'security policy (CSP)' : 'no CSP header');
+    if (coverage.tagManager?.read) parts.push(plural(coverage.tagManager.read, 'tag manager container'));
     if (coverage.privacyPolicy) {
       parts.push({ read: 'privacy policy', unreadable: 'privacy policy unreadable', 'not-found': 'no privacy policy found' }[coverage.privacyPolicy]);
     }

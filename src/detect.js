@@ -1,6 +1,6 @@
 // Turns raw signals (DNS records, headers, URLs, hostnames, package names,
 // environment variable names) into vendor findings with evidence.
-import { listVendors } from './vendors.js';
+import { listVendors, getVendor } from './vendors.js';
 import { registrableDomain } from './hosts.js';
 
 /**
@@ -112,11 +112,12 @@ export function isKnownVendorDomain(host) {
  * @property {string[]} [urls] URLs loaded or referenced by a page
  * @property {string} [html] page source, matched against code snippets
  * @property {{ host: string, source: string, where?: string, wildcard?: boolean }[]} [hosts] hostnames from a CSP or from source code
- * @property {{ url: string, where: string }[]} [sourceUrls] full URLs written in source code
+ * @property {{ url: string, where: string, source?: string }[]} [sourceUrls] full URLs written in source code or a tag manager container
  * @property {string[]} [npm] @property {string[]} [pypi] @property {string[]} [composer]
  * @property {string[]} [wpPlugins] folder names in wp-content/plugins
  * @property {string[]} [shopifyApps] app handles referenced by a Shopify theme
  * @property {{ key: string, file: string }[]} [envKeys] variable names from .env.example files
+ * @property {{ vendor: string, value: string }[]} [tagManagerTags] built-in tags found in a Google Tag Manager container
  */
 
 /**
@@ -166,7 +167,7 @@ export function detectVendors(signals) {
     }
     for (const pattern of urlPatterns(vendor)) {
       const hit = (signals.sourceUrls || []).find((u) => containsToken(u.url.replace(/^https?:\/\//, ''), pattern));
-      if (hit) add(vendor.id, 'Source code', `${hit.where}: ${hit.url}`.slice(0, 160));
+      if (hit) add(vendor.id, hit.source || 'Source code', `${hit.where}: ${hit.url}`.slice(0, 160));
     }
     for (const pattern of hostPatterns(vendor)) {
       for (const h of hosts) {
@@ -198,11 +199,15 @@ export function detectVendors(signals) {
     }
   }
 
+  for (const { vendor, value } of signals.tagManagerTags || []) {
+    if (getVendor(vendor)) add(vendor, 'Google Tag Manager', value);
+  }
+
   // A CSP wildcard such as *.stripe.com names a whole vendor domain: credit it when only one vendor owns it.
   for (const h of hosts) {
     if (!h.wildcard) continue;
     const id = vendorForDomain(h.host);
-    if (id) add(id, h.source, `*.${h.host}`);
+    if (id) add(id, h.source, h.where ? `${h.where}: *.${h.host}` : `*.${h.host}`);
   }
 
   // A more specific product wins over its parent platform when the only evidence is shared.

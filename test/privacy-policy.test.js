@@ -55,6 +55,12 @@ describe('vendorsNamedIn', () => {
     assert.ok(!vendorsNamedIn('A bunny ran across the road.').has('bunny'), 'but not the ordinary word');
   });
 
+  it('needs the full name when the short form is an ordinary word', () => {
+    const named = vendorsNamedIn('Customer data. Your mailbox. Fly to Berlin. Judge for yourself.');
+    for (const id of ['customer-io', 'mailbox-org', 'flyio', 'judge-me']) assert.ok(!named.has(id), id);
+    assert.ok(vendorsNamedIn('We send product emails with Customer.io.').has('customer-io'));
+  });
+
   it('ignores names glued to a longer word', () => {
     assert.ok(!vendorsNamedIn('See our Stripedesign partners.').has('stripe'));
   });

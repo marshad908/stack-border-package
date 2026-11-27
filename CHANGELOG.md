@@ -3,6 +3,20 @@
 All notable changes to this package are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-11-27
+
+### Added
+
+- Google Tag Manager: the containers a homepage loads are read (`googletagmanager.com/gtm.js`, up to two). Their built-in tags (Google Analytics, Google Ads, Floodlight, Microsoft Advertising, LinkedIn Insight, Hotjar, X), the addresses in custom HTML tags and the hosts community templates may load from are reported with the evidence source `Google Tag Manager`. Paused tags are skipped, and Google's runtime code around the configuration is never matched. In a 40-site benchmark against a real browser this, together with the new vendors below, raised the share of vendors found from 50% to 87%.
+- `report.coverage.tagManager` (`{ found, read }`) and a `tags` progress step.
+- 9 vendors that B2B sites load, often through GTM: Ahrefs Web Analytics, ZoomInfo, Reddit Pixel, 6sense, Leadfeeder (Dealfront, Germany), Mouseflow (Denmark), StackAdapt, Chili Piper and Warmly.
+- More addresses for existing vendors: HubSpot's EU hosts (`js-eu1.hs-scripts.com` and others) and ad pixel, the Meta pixel image (`facebook.com/tr`), Hotjar, TikTok, X, CookieYes and OneTrust.
+- URLs in custom HTML tags are matched in full (`redditstatic.com/ads/pixel.js`), not only by host.
+
+### Fixed
+
+- Privacy policies: Customer.io, mailbox.org, Fly.io, Judge.me and Cal.com no longer count as named when a policy only uses the ordinary word ("Customer", "mailbox").
+
 ## [0.3.0] - 2026-11-13
 
 ### Added

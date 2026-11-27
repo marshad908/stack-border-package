@@ -156,6 +156,8 @@ export interface Coverage {
   csp?: boolean;
   /** Whether the privacy policy was found and its text could be read. */
   privacyPolicy?: PrivacyPolicyCheck['status'];
+  /** Google Tag Manager containers referenced by the homepage, and how many of them were read. */
+  tagManager?: { found: number; read: number };
   repo?: RepoCoverage;
 }
 
