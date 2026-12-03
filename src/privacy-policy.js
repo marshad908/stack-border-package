@@ -61,22 +61,58 @@ export function findPolicyLinks(html, baseUrl) {
       continue;
     }
     // "Privacy and cookie policy" is both: it stays a policy candidate and is read only once.
-    if (COOKIE_LINK.test(label)) cookies.push(url.href);
-    if (PRIVACY_LINK.test(label)) privacy.push({ href: url.href, rank: policyRank(url.pathname, text) });
+    if (COOKIE_LINK.test(label) && looksLikeCookiePage(url.pathname, text)) cookies.push(url.href);
+    // A link whose address does not look like a policy may be a page about privacy (a privacy consultancy's
+    // services, a blog post). Such links are only tried after the usual policy addresses, see checkPrivacyPolicy.
+    if (PRIVACY_LINK.test(label)) privacy.push({ href: url.href, ...policyRank(url.pathname, text) });
   }
   // The best match first: a marketing page such as /privacy-focused-analytics also says "privacy".
-  const ranked = privacy.sort((a, b) => b.rank - a.rank).map((link) => link.href);
-  return { privacy: [...new Set(ranked)], subprocessors: [...new Set(subprocessors)], cookies: [...new Set(cookies)] };
+  const best = new Map();
+  for (const link of privacy.sort((a, b) => b.total - a.total)) if (!best.has(link.href)) best.set(link.href, link);
+  return {
+    privacy: [...best.keys()],
+    policyLike: [...best.values()].filter((link) => link.path > 0).map((link) => link.href),
+    subprocessors: [...new Set(subprocessors)],
+    cookies: [...new Set(cookies)],
+  };
 }
 
-/** How much a privacy link looks like the policy itself rather than a page that mentions privacy. */
+/**
+ * True when a cookie or third-party link points to the site's cookie notice rather than to a page that only
+ * mentions cookies (a case study about cookie compliance, an audit service for third parties).
+ */
+function looksLikeCookiePage(pathname, linkHtml) {
+  const path = pathname.toLowerCase();
+  const last = path.replace(/\.(html?|php|aspx?|pdf)$/, '').split('/').filter(Boolean).pop() ?? '';
+  const text = linkHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  return (
+    /^(cookies?|cookie[-_]?(policy|notice|statement|declaration|information|info)|third[-_]?part(y|ies).*)$/.test(last) ||
+    (/cookie/.test(last) && /polic|notice|statement|declaration/.test(last)) ||
+    (/privacy|polic|legal/.test(path) && /cookie|third[-_]?part/.test(last)) ||
+    /^(cookies?|cookie (policy|notice|statement|declaration)|(privacy (and|&) )?cookies? policy)$/.test(text)
+  );
+}
+
+/**
+ * How much a privacy link looks like the policy itself rather than a page that mentions privacy, by its
+ * address and by its text. Only the address is trusted on its own: a privacy consultancy's menu item
+ * "Privacy" leads to its services.
+ */
 function policyRank(pathname, linkHtml) {
-  const text = linkHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  let rank = 0;
-  if (/\/(privacy|datenschutz)[-_]?(policy|notice|statement|erklaerung|erklärung)?(\.html?)?\/?$/i.test(pathname)) rank += 2;
-  if (/polic|legal|notice|statement|gdpr|datenschutz/i.test(pathname)) rank += 1;
-  if (/^(privacy|data protection|datenschutz\S*|politique de confidentialit\S*)( policy| notice| statement)?$/i.test(text)) rank += 2;
-  return rank;
+  const text = linkHtml.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  let path = 0;
+  if (/\/(privacy|datenschutz)[-_]?(policy|notice|statement|erklaerung|erklärung)?(\.html?)?\/?$/i.test(pathname)) path += 2;
+  // "Privacy & cookies" (/privacy-and-cookies) is a common footer link to a combined policy.
+  if (/\/privacy[-_](and[-_]|&[-_]?)?cookies?\b/i.test(pathname)) path += 2;
+  // Not "gdpr": privacy consultancies sell /gdpr-audit and similar services.
+  if (/polic|polityk|politi[qc]|legal|notice|statement|datenschutz|privacybeleid|privacyverklaring|informativa/i.test(pathname)) path += 1;
+  if (/\/(data[-_]?)?(privacy|prywatnosc|privacidad|confidentialite|riservatezza)([-_](and[-_])?(data[-_]?)?protection)?\/?$/i.test(pathname)) path += 1;
+
+  let byText = 0;
+  if (/^(data )?(privacy|data protection|datenschutz\S*|politique de confidentialit\S*|polityka prywatno\S*|pol[ií]tica de privacidad|privacybeleid|privacyverklaring|informativa (sulla )?privacy)( policy| notice| statement)?$/i.test(text)) byText += 2;
+  else if (/^privacy (&|and) cookies?\b/i.test(text)) byText += 2;
+  else if (/privacy|data protection/i.test(text) && /\b(policy|notice|statement)\b/i.test(text)) byText += 1;
+  return { path, total: path + byText };
 }
 
 /** True when `name` appears as a whole word that starts with a capital, so "we may resend" is not "Resend". */
@@ -119,6 +155,9 @@ async function readPage(url, words = POLICY_WORDS, allowPrivate = false) {
   try {
     const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 3_000_000, allowPrivate });
     if (res.status >= 400) return null;
+    // A PDF cannot be read here. It is still the policy, so the report can say "found, could not read".
+    const type = String(res.headers?.['content-type'] ?? '');
+    if (/application\/pdf/i.test(type) || /\.pdf$/i.test(new URL(res.url).pathname)) return { url: res.url, text: '', html: '', pdf: true };
     const text = htmlToLines(res.body).join('\n');
     return words.test(text) ? { url: res.url, text, html: res.body } : null;
   } catch {
@@ -128,7 +167,7 @@ async function readPage(url, words = POLICY_WORDS, allowPrivate = false) {
 
 /** Same page, ignoring a trailing slash and the fragment. */
 function samePage(a, b) {
-  const clean = (u) => String(u).replace(/#.*$/, '').replace(/\/+$/, '');
+  const clean = (u) => String(u).replace(/#.*$/, '').replace(/\/+$/, '').replace(/^(https?:\/\/)www\./i, '$1').toLowerCase();
   return clean(a) === clean(b);
 }
 
@@ -142,13 +181,30 @@ function samePage(a, b) {
  */
 export async function checkPrivacyPolicy(homepageHtml, homepageUrl, { allowPrivate = false } = {}) {
   const links = findPolicyLinks(homepageHtml, homepageUrl);
-  const candidates = links.privacy.length ? links.privacy.slice(0, 2) : FALLBACK_PATHS.map((p) => new URL(p, homepageUrl).href);
+  // Links that look like a policy first, then the usual addresses, and only then links that merely say
+  // "Privacy" (on a privacy consultancy's site that is often a service page).
+  const strong = links.policyLike.slice(0, 2);
+  const fallbacks = FALLBACK_PATHS.map((p) => new URL(p, homepageUrl).href).filter((url) => !strong.some((s) => samePage(s, url)));
+  const weak = links.privacy.filter((url) => !links.policyLike.includes(url)).slice(0, 2);
 
+  // An HTML policy is preferred over a PDF one, which can be found but not read.
   let policy = null;
-  for (const url of candidates) {
-    policy = await readPage(url, POLICY_WORDS, allowPrivate);
-    if (policy) break;
+  let pdfPolicy = null;
+  for (const [i, url] of [...strong, ...fallbacks, ...weak].entries()) {
+    if (pdfPolicy && i >= strong.length + fallbacks.length) break;
+    const page = await readPage(url, POLICY_WORDS, allowPrivate);
+    // An address that redirects to the homepage is not a policy, even though the homepage says "privacy".
+    if (!page || samePage(page.url, homepageUrl)) continue;
+    // WordPress answers a missing /privacy with the closest post ("privacy-enhancing-technologies"): a usual
+    // address only counts when it lands on an address that looks like a policy.
+    if (fallbacks.includes(url) && !samePage(page.url, url) && policyRank(new URL(page.url).pathname, '').path === 0) continue;
+    if (page.pdf) pdfPolicy ??= page;
+    else {
+      policy = page;
+      break;
+    }
   }
+  policy ??= pdfPolicy;
   // The subprocessor list and the cookie page are often linked from the policy rather than from the homepage.
   const policyLinks = policy ? findPolicyLinks(policy.html, policy.url) : { subprocessors: [], cookies: [] };
   const subprocessorLink = links.subprocessors[0] ?? policyLinks.subprocessors[0];
@@ -168,7 +224,7 @@ export async function checkPrivacyPolicy(homepageHtml, homepageUrl, { allowPriva
     );
     for (const url of cookieLinks.slice(0, MAX_COOKIE_PAGES)) {
       const page = await readPage(url, COOKIE_WORDS, allowPrivate);
-      if (page && !seen.some((s) => samePage(s, page.url))) cookiePages.push(page);
+      if (page?.text && !seen.some((s) => samePage(s, page.url))) cookiePages.push(page);
     }
   }
 

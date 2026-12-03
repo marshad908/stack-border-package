@@ -10,7 +10,8 @@ const LONG = ' We process personal data as described in this privacy policy.'.re
 async function site(pages) {
   return startServer((req, res) => {
     const html = pages[req.url];
-    res.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html' });
+    const type = req.url.endsWith('.pdf') ? 'application/pdf' : 'text/html';
+    res.writeHead(html === undefined ? 404 : 200, { 'content-type': type });
     res.end(html ?? 'not found');
   });
 }
@@ -50,6 +51,58 @@ describe('checkPrivacyPolicy', () => {
     }
   });
 
+  it('tries the usual addresses before a menu link that only says "Privacy", and skips redirects to the homepage', async () => {
+    // A privacy consultancy: "Privacy" in the menu is its services, /privacy-policy goes back to the homepage.
+    const server = await startServer((req, res) => {
+      if (req.url === '/privacy-policy') {
+        res.writeHead(301, { location: '/' });
+        return res.end();
+      }
+      const pages = {
+        '/': `<h1>Privacy consultants</h1><p>${LONG}</p>`,
+        '/privacy': `<h1>Privacy notice</h1><p>We use Hotjar.${LONG}</p>`,
+        '/privacy-services/': `<h1>Our privacy services</h1><p>We work with Stripe.${LONG}</p>`,
+      };
+      res.writeHead(pages[req.url] ? 200 : 404, { 'content-type': 'text/html' });
+      res.end(pages[req.url] ?? 'not found');
+    });
+    try {
+      const result = await checkPrivacyPolicy('<a href="/privacy-services/">Privacy</a>', `${server.url}/`, { allowPrivate: true });
+      assert.equal(result.url, `${server.url}/privacy`);
+      assert.ok(result.namedVendorIds.includes('hotjar'));
+      assert.ok(!result.namedVendorIds.includes('stripe'));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reports a PDF policy as found but unreadable, and claims nothing', async () => {
+    // /privacy redirects to a blog post, as WordPress does for a missing page: that is not the policy either.
+    const server = await startServer((req, res) => {
+      if (req.url === '/privacy') {
+        res.writeHead(301, { location: '/privacy-enhancing-technologies/' });
+        return res.end();
+      }
+      const pages = {
+        '/files/privacy-notice.pdf': '%PDF-1.7 binary',
+        '/privacy-enhancing-technologies/': `<h1>Privacy-enhancing technologies</h1><p>${LONG}</p>`,
+        '/services/privacy-team/': `<h1>Our privacy team</h1><p>${LONG}</p>`,
+      };
+      const type = req.url.endsWith('.pdf') ? 'application/pdf' : 'text/html';
+      res.writeHead(pages[req.url] ? 200 : 404, { 'content-type': type });
+      res.end(pages[req.url] ?? 'not found');
+    });
+    try {
+      const home = '<a href="/files/privacy-notice.pdf">Privacy notice</a> <a href="/services/privacy-team/">Privacy team</a>';
+      const result = await checkPrivacyPolicy(home, `${server.url}/`, { allowPrivate: true });
+      assert.equal(result.status, 'unreadable');
+      assert.equal(result.url, `${server.url}/files/privacy-notice.pdf`);
+      assert.deepEqual(result.namedVendorIds, []);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('reads a combined privacy and cookie policy once, and skips pages that are not about cookies', async () => {
     const server = await site({
       '/privacy-and-cookies': `<h1>Privacy and cookie policy</h1><p>${LONG}</p>`,
@@ -77,6 +130,7 @@ describe('findPolicyLinks', () => {
       <a href="mailto:privacy@acme.example">Email us</a>`;
     assert.deepEqual(findPolicyLinks(html, 'https://acme.example/'), {
       privacy: ['https://acme.example/legal/privacy-policy', 'https://acme.example/de/datenschutz'],
+      policyLike: ['https://acme.example/legal/privacy-policy', 'https://acme.example/de/datenschutz'],
       subprocessors: ['https://acme.example/trust/list'],
       cookies: [],
     });
@@ -95,18 +149,44 @@ describe('findPolicyLinks', () => {
       'https://acme.example/privacy-and-cookies',
     ]);
     assert.deepEqual(links.privacy, ['https://acme.example/privacy-and-cookies']);
+    assert.deepEqual(links.policyLike, ['https://acme.example/privacy-and-cookies']);
   });
 
-  it('puts the policy itself before marketing pages that mention privacy', () => {
-    const html = '<a href="/privacy-focused-web-analytics">Privacy-first analytics</a> <a href="/privacy">Privacy</a>';
-    assert.deepEqual(findPolicyLinks(html, 'https://acme.example/').privacy, [
-      'https://acme.example/privacy',
-      'https://acme.example/privacy-focused-web-analytics',
+  it('trusts the address, not the link text, to tell a policy from a page about privacy', () => {
+    // Marketing pages and the service pages of a privacy consultancy say "privacy" too.
+    const html = `
+      <a href="/privacy-focused-web-analytics">Privacy-first analytics</a>
+      <a href="/privacy-services/">Privacy</a>
+      <a href="/gdpr-audit/">GDPR audit</a>
+      <a href="/legal/privacy-notice">Privacy notice</a>
+      <a href="/pl/polityka-prywatnosci/">Polityka prywatności</a>
+      <a href="/data-privacy">Data privacy</a>`;
+    const links = findPolicyLinks(html, 'https://acme.example/');
+    assert.deepEqual(links.policyLike, [
+      'https://acme.example/legal/privacy-notice',
+      'https://acme.example/pl/polityka-prywatnosci/',
+      'https://acme.example/data-privacy',
+    ]);
+    assert.ok(links.privacy.includes('https://acme.example/privacy-services/'), 'kept as a last resort');
+    assert.ok(!links.privacy.includes('https://acme.example/gdpr-audit/'));
+  });
+
+  it('does not take a page that only mentions cookies or third parties for the cookie notice', () => {
+    const html = `
+      <a href="/case-studies/achieving-cookie-compliance/">Case study</a>
+      <a href="/internal-audit/auditing-suppliers-and-third-parties">Auditing third parties</a>
+      <a href="/cookies-policy">Cookies</a>
+      <a href="/en-gb/cookies/">Cookies</a>
+      <a href="/files/Acme-cookie-notice-2026.pdf">Download</a>`;
+    assert.deepEqual(findPolicyLinks(html, 'https://acme.example/').cookies, [
+      'https://acme.example/cookies-policy',
+      'https://acme.example/en-gb/cookies/',
+      'https://acme.example/files/Acme-cookie-notice-2026.pdf',
     ]);
   });
 
   it('returns empty lists when the page links no policy', () => {
-    assert.deepEqual(findPolicyLinks('<a href="/pricing">Pricing</a>', 'https://acme.example/'), { privacy: [], subprocessors: [], cookies: [] });
+    assert.deepEqual(findPolicyLinks('<a href="/pricing">Pricing</a>', 'https://acme.example/'), { privacy: [], policyLike: [], subprocessors: [], cookies: [] });
   });
 });
 

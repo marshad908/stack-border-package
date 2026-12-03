@@ -3,6 +3,18 @@
 All notable changes to this package are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-03
+
+### Fixed
+
+- Privacy policy check on the sites of privacy consultancies and other sites whose menus say "Privacy": a link is only taken for the policy straight away when its address looks like one (`/privacy`, `/legal/...`, `/polityka-prywatnosci`, `/data-privacy`). Links that only say "Privacy" (often a service page) are tried after `/privacy-policy` and `/privacy`.
+- `/privacy-policy` or `/privacy` that redirects to the homepage, or (as WordPress does for a missing page) to an unrelated post, is no longer taken for the policy.
+- A policy published as a PDF is reported as found but unreadable, with its address, instead of reading the next link on the page.
+- Cookie pages: only links that point to a cookie notice are read, not pages that merely mention cookies or third parties (case studies, audit services). The same page with and without `www.` is read once.
+- Policy links in Polish, French, Spanish, Dutch and Italian, and "Privacy & cookies" links, are recognised by their address and text.
+
+Checked on 250 European SaaS sites: no site lost a policy that was found correctly before; three more policies were found, three PDF policies are now reported as unreadable, and one site no longer has its staging homepage taken for the policy.
+
 ## [0.5.0] - 2026-12-03
 
 ### Added
