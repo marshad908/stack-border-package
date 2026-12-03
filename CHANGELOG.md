@@ -3,6 +3,18 @@
 All notable changes to this package are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-03
+
+### Added
+
+- Privacy policy check: up to two cookie or third-party pages linked from the homepage or the policy are read too (`/cookie-policy`, "Third parties we use", and cookie policies hosted on iubenda, Termly, Cookiebot and similar services). A vendor named there counts as named. Pages on other sites, such as "Google's cookie policy" or general guides about cookies, are never read. In a hand check of ten UK SaaS sites this removed wrong "not named" findings on four of them (one site lists 11 of its vendors only in a cookie policy hosted on iubenda).
+- `privacyPolicy.cookiePageUrls`: the cookie pages that were read.
+- `checkPrivacyPolicy(html, url, { allowPrivate })` for tests against a local server.
+
+### Changed
+
+- Whether a policy counts as readable is still judged on the policy and subprocessor list alone: a long cookie page cannot make a policy that is built by JavaScript look read.
+
 ## [0.4.0] - 2026-11-27
 
 ### Added

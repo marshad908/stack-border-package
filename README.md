@@ -115,7 +115,7 @@ Findings backed only by a TXT record or a CSP entry are marked **likely**: a pol
 
 ### Privacy policy check
 
-A domain scan also reads the site's privacy policy, and its subprocessor list when the homepage or the policy links one. It then names every **confirmed** vendor the policy does not mention:
+A domain scan also reads the site's privacy policy, its subprocessor list and up to two cookie or third-party pages when the homepage or the policy links them (on the site itself or on a policy host such as iubenda or Termly). It then names every **confirmed** vendor the policy does not mention:
 
 ```text
   Privacy policy
@@ -221,7 +221,7 @@ const report = buildReport({
 | `alternativesFor(vendorOrId)` | EU alternatives in the same category. |
 | `safeFetch(url, options)` | HTTP GET with protection against server-side request forgery (see below). |
 | `snapshotPage(url)`, `diffLines(before, after)` | Watch a vendor's subprocessor page for changes. |
-| `checkPrivacyPolicy(html, url)`, `vendorsNamedIn(text)` | Find a site's privacy policy and list the vendors it names. |
+| `checkPrivacyPolicy(html, url)`, `vendorsNamedIn(text)` | Find a site's privacy policy (with its subprocessor and cookie pages) and list the vendors it names. |
 | `VERSION` | The package version. |
 
 TypeScript types are included. The raw database is available as `stackborder/vendors.json`:

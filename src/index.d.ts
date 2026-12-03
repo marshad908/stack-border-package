@@ -166,7 +166,9 @@ export interface PrivacyPolicyCheck {
   status: 'read' | 'unreadable' | 'not-found';
   url: string | null;
   subprocessorsUrl: string | null;
-  /** Every vendor in the database that the policy names, by product or by company. */
+  /** Cookie or third-party pages that were read too (up to two). Missing in reports from before 0.5.0. */
+  cookiePageUrls?: string[];
+  /** Every vendor in the database that the policy (or a page above) names, by product or by company. */
   namedVendorIds: string[];
   /** Detected vendors the policy does not name. Always empty unless status is 'read'. */
   notNamedVendorIds: string[];
@@ -209,7 +211,12 @@ export interface ScanSignals {
 
 export function scanDomain(domain: string, opts?: { onProgress?: (step: ProgressStep) => void }): Promise<Report>;
 export function scanRepo(dir: string): Promise<Report>;
-export function checkPrivacyPolicy(homepageHtml: string, homepageUrl: string): Promise<Omit<PrivacyPolicyCheck, 'notNamedVendorIds'>>;
+/** `allowPrivate` exists for tests; never enable it for user input. */
+export function checkPrivacyPolicy(
+  homepageHtml: string,
+  homepageUrl: string,
+  options?: { allowPrivate?: boolean },
+): Promise<Omit<PrivacyPolicyCheck, 'notNamedVendorIds'>>;
 export function vendorsNamedIn(text: string): Set<string>;
 export function safeFetch(url: string | URL, opts?: SafeFetchOptions): Promise<FetchResult>;
 export function normalizeDomain(input: string): string;

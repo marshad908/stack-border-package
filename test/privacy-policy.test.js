@@ -1,7 +1,71 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { findPolicyLinks, vendorsNamedIn } from '../src/privacy-policy.js';
+import { checkPrivacyPolicy, findPolicyLinks, vendorsNamedIn } from '../src/privacy-policy.js';
 import { buildReport } from '../src/report.js';
+import { startServer } from './helpers.js';
+
+const LONG = ' We process personal data as described in this privacy policy.'.repeat(40);
+
+/** A local site: path -> html. Everything else is a 404. */
+async function site(pages) {
+  return startServer((req, res) => {
+    const html = pages[req.url];
+    res.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html' });
+    res.end(html ?? 'not found');
+  });
+}
+
+describe('checkPrivacyPolicy', () => {
+  it('counts vendors named on a cookie page linked from the policy', async () => {
+    const server = await site({
+      // Another site's cookie page (here a general guide) is never read: it would name vendors this site does not.
+      '/privacy': `<h1>Privacy policy</h1><p>Payments go through Stripe.${LONG}</p>
+        <a href="https://www.allaboutcookies.org/">About cookies</a> <a href="/cookies">Cookie policy</a>`,
+      '/cookies': '<h1>Cookies</h1><p>We use Hotjar for heatmaps. This cookie expires after a year.</p>',
+    });
+    try {
+      const home = '<a href="/privacy">Privacy</a>';
+      const result = await checkPrivacyPolicy(home, `${server.url}/`, { allowPrivate: true });
+      assert.equal(result.status, 'read');
+      assert.deepEqual(result.cookiePageUrls, [`${server.url}/cookies`]);
+      assert.ok(result.namedVendorIds.includes('stripe'));
+      assert.ok(result.namedVendorIds.includes('hotjar'));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('never lets a cookie page make an unreadable policy readable', async () => {
+    const server = await site({
+      '/privacy': '<div id="app">Privacy</div><a href="/cookies">Cookies</a>',
+      '/cookies': `<h1>Cookies</h1><p>We use Hotjar. Every cookie is listed here.${LONG}</p>`,
+    });
+    try {
+      const result = await checkPrivacyPolicy('<a href="/privacy">Privacy</a>', `${server.url}/`, { allowPrivate: true });
+      assert.equal(result.status, 'unreadable');
+      assert.deepEqual(result.namedVendorIds, []);
+      assert.deepEqual(result.cookiePageUrls, []);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('reads a combined privacy and cookie policy once, and skips pages that are not about cookies', async () => {
+    const server = await site({
+      '/privacy-and-cookies': `<h1>Privacy and cookie policy</h1><p>${LONG}</p>`,
+      '/third-party-integrations': '<h1>Integrations</h1><p>Connect your Salesforce account.</p>',
+    });
+    try {
+      const home = '<a href="/privacy-and-cookies">Privacy &amp; cookies</a> <a href="/third-party-integrations">Third-party apps</a>';
+      const result = await checkPrivacyPolicy(home, `${server.url}/`, { allowPrivate: true });
+      assert.equal(result.status, 'read');
+      assert.deepEqual(result.cookiePageUrls, []);
+      assert.ok(!result.namedVendorIds.includes('salesforce'));
+    } finally {
+      await server.close();
+    }
+  });
+});
 
 describe('findPolicyLinks', () => {
   it('finds privacy and subprocessor links by address or by text, in several languages', () => {
@@ -14,7 +78,23 @@ describe('findPolicyLinks', () => {
     assert.deepEqual(findPolicyLinks(html, 'https://acme.example/'), {
       privacy: ['https://acme.example/legal/privacy-policy', 'https://acme.example/de/datenschutz'],
       subprocessors: ['https://acme.example/trust/list'],
+      cookies: [],
     });
+  });
+
+  it('finds cookie and third-party pages, and keeps a combined privacy and cookie policy a policy', () => {
+    const html = `
+      <a href="/cookie-policy">Cookies</a>
+      <a href="/legal/third-parties">Who we share data with</a>
+      <a href="/privacy-and-cookies">Privacy &amp; cookie policy</a>
+      <a href="#" onclick="openBanner()">Cookie settings</a>`;
+    const links = findPolicyLinks(html, 'https://acme.example/');
+    assert.deepEqual(links.cookies, [
+      'https://acme.example/cookie-policy',
+      'https://acme.example/legal/third-parties',
+      'https://acme.example/privacy-and-cookies',
+    ]);
+    assert.deepEqual(links.privacy, ['https://acme.example/privacy-and-cookies']);
   });
 
   it('puts the policy itself before marketing pages that mention privacy', () => {
@@ -26,7 +106,7 @@ describe('findPolicyLinks', () => {
   });
 
   it('returns empty lists when the page links no policy', () => {
-    assert.deepEqual(findPolicyLinks('<a href="/pricing">Pricing</a>', 'https://acme.example/'), { privacy: [], subprocessors: [] });
+    assert.deepEqual(findPolicyLinks('<a href="/pricing">Pricing</a>', 'https://acme.example/'), { privacy: [], subprocessors: [], cookies: [] });
   });
 });
 

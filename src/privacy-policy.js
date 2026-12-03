@@ -4,15 +4,24 @@
 import { safeFetch } from './safe-fetch.js';
 import { htmlToLines } from './page-watch.js';
 import { listVendors } from './vendors.js';
+import { isOwnHost, registrableDomain } from './hosts.js';
 
 // Link text or address of a privacy policy, in the languages most EU sites use.
 const PRIVACY_LINK = /privacy|datenschutz|confidentialit|privacidad|privacit|privacybeleid|integritet|personvern|tietosuoja|prywatno/i;
 const SUBPROCESSOR_LINK = /sub-?processors?|unterauftragsverarbeiter|sous-traitants/i;
+// Cookie and third-party pages: many sites name their trackers there rather than in the policy.
+const COOKIE_LINK = /cookie|third[-_ ]?part(?:y|ies)|drittanbieter/i;
 const FALLBACK_PATHS = ['/privacy-policy', '/privacy'];
+// At most this many cookie or third-party pages are read, to keep a scan fast.
+const MAX_COOKIE_PAGES = 2;
+// Services that host a company's cookie policy for it. Any other site is never read as a cookie page:
+// "see Google's cookie policy" or allaboutcookies.org would make every Google service look named.
+const POLICY_HOSTS = new Set(['iubenda.com', 'termly.io', 'cookiebot.com', 'cookieyes.com', 'termsfeed.com', 'privacypolicies.com', 'freeprivacypolicy.com', 'getterms.io', 'enzuzo.com']);
 
 // Words every privacy policy uses. A page without them is not a policy (for example a homepage
 // that a single-page app serves for every path).
 const POLICY_WORDS = /personal data|personal information|privacy|datenschutz|données personnelles|datos personales|dati personali|persoonsgegevens|GDPR|DSGVO|RGPD/i;
+const COOKIE_WORDS = /cookie/i;
 
 // A policy shorter than this was most likely rendered by JavaScript, so its text cannot be judged.
 const MIN_READABLE_CHARS = 1500;
@@ -31,10 +40,11 @@ const COMPANY_NAMES = {
   Cloudflare: ['Cloudflare'],
 };
 
-/** Links in a page whose address or text looks like a privacy policy or a subprocessor list. */
+/** Links in a page whose address or text looks like a privacy policy, a subprocessor list or a cookie page. */
 export function findPolicyLinks(html, baseUrl) {
   const privacy = [];
   const subprocessors = [];
+  const cookies = [];
   for (const [, href, text] of String(html).matchAll(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     if (href.startsWith('#')) continue;
     let url;
@@ -46,12 +56,17 @@ export function findPolicyLinks(html, baseUrl) {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
     const label = `${url.pathname} ${text.replace(/<[^>]+>/g, ' ')}`;
     url.hash = '';
-    if (SUBPROCESSOR_LINK.test(label)) subprocessors.push(url.href);
-    else if (PRIVACY_LINK.test(label)) privacy.push({ href: url.href, rank: policyRank(url.pathname, text) });
+    if (SUBPROCESSOR_LINK.test(label)) {
+      subprocessors.push(url.href);
+      continue;
+    }
+    // "Privacy and cookie policy" is both: it stays a policy candidate and is read only once.
+    if (COOKIE_LINK.test(label)) cookies.push(url.href);
+    if (PRIVACY_LINK.test(label)) privacy.push({ href: url.href, rank: policyRank(url.pathname, text) });
   }
   // The best match first: a marketing page such as /privacy-focused-analytics also says "privacy".
   const ranked = privacy.sort((a, b) => b.rank - a.rank).map((link) => link.href);
-  return { privacy: [...new Set(ranked)], subprocessors: [...new Set(subprocessors)] };
+  return { privacy: [...new Set(ranked)], subprocessors: [...new Set(subprocessors)], cookies: [...new Set(cookies)] };
 }
 
 /** How much a privacy link looks like the policy itself rather than a page that mentions privacy. */
@@ -100,46 +115,77 @@ export function vendorsNamedIn(text) {
   return named;
 }
 
-async function readPage(url) {
+async function readPage(url, words = POLICY_WORDS, allowPrivate = false) {
   try {
-    const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 3_000_000 });
+    const res = await safeFetch(url, { timeoutMs: 10_000, maxBytes: 3_000_000, allowPrivate });
     if (res.status >= 400) return null;
     const text = htmlToLines(res.body).join('\n');
-    return POLICY_WORDS.test(text) ? { url: res.url, text, html: res.body } : null;
+    return words.test(text) ? { url: res.url, text, html: res.body } : null;
   } catch {
     return null;
   }
 }
 
+/** Same page, ignoring a trailing slash and the fragment. */
+function samePage(a, b) {
+  const clean = (u) => String(u).replace(/#.*$/, '').replace(/\/+$/, '');
+  return clean(a) === clean(b);
+}
+
 /**
- * Reads the privacy policy (and subprocessor page, when the homepage links one).
+ * Reads the privacy policy, the subprocessor page and up to two cookie or third-party pages, when the
+ * homepage or the policy links them. A vendor named on any of these pages counts as named.
  * @param {string} homepageHtml
  * @param {string} homepageUrl final URL of the homepage
- * @returns {Promise<{ status: 'read'|'unreadable'|'not-found', url: string|null, subprocessorsUrl: string|null, namedVendorIds: string[] }>}
+ * @param {{ allowPrivate?: boolean }} [options] `allowPrivate` exists for tests; never enable it for user input.
+ * @returns {Promise<{ status: 'read'|'unreadable'|'not-found', url: string|null, subprocessorsUrl: string|null, cookiePageUrls: string[], namedVendorIds: string[] }>}
  */
-export async function checkPrivacyPolicy(homepageHtml, homepageUrl) {
+export async function checkPrivacyPolicy(homepageHtml, homepageUrl, { allowPrivate = false } = {}) {
   const links = findPolicyLinks(homepageHtml, homepageUrl);
   const candidates = links.privacy.length ? links.privacy.slice(0, 2) : FALLBACK_PATHS.map((p) => new URL(p, homepageUrl).href);
 
   let policy = null;
   for (const url of candidates) {
-    policy = await readPage(url);
+    policy = await readPage(url, POLICY_WORDS, allowPrivate);
     if (policy) break;
   }
-  // The subprocessor list is often linked from the policy rather than from the homepage.
-  const subprocessorLink = links.subprocessors[0] ?? (policy && findPolicyLinks(policy.html, policy.url).subprocessors[0]);
-  const subprocessors = subprocessorLink ? await readPage(subprocessorLink) : null;
+  // The subprocessor list and the cookie page are often linked from the policy rather than from the homepage.
+  const policyLinks = policy ? findPolicyLinks(policy.html, policy.url) : { subprocessors: [], cookies: [] };
+  const subprocessorLink = links.subprocessors[0] ?? policyLinks.subprocessors[0];
+  const subprocessors = subprocessorLink ? await readPage(subprocessorLink, POLICY_WORDS, allowPrivate) : null;
 
+  // Cookie pages only add names to a policy that was found: on their own they are not a privacy policy.
+  const cookiePages = [];
+  if (policy) {
+    const seen = [policy.url, homepageUrl, subprocessors?.url].filter(Boolean);
+    const siteHost = new URL(homepageUrl).hostname;
+    const allowed = (url) => {
+      const host = new URL(url).hostname;
+      return isOwnHost(host, siteHost) || POLICY_HOSTS.has(registrableDomain(host));
+    };
+    const cookieLinks = [...links.cookies, ...policyLinks.cookies].filter(
+      (url, i, all) => allowed(url) && !seen.some((s) => samePage(s, url)) && all.findIndex((u) => samePage(u, url)) === i,
+    );
+    for (const url of cookieLinks.slice(0, MAX_COOKIE_PAGES)) {
+      const page = await readPage(url, COOKIE_WORDS, allowPrivate);
+      if (page && !seen.some((s) => samePage(s, page.url))) cookiePages.push(page);
+    }
+  }
+
+  // Readability is judged on the policy and subprocessor list only, so a long cookie page cannot hide a
+  // policy that JavaScript builds in the browser.
   const pages = [policy, subprocessors].filter(Boolean);
   const text = pages.map((p) => p.text).join('\n');
   let status = 'read';
   if (!pages.length) status = 'not-found';
   else if (text.length < MIN_READABLE_CHARS) status = 'unreadable';
+  const allText = [...pages, ...cookiePages].map((p) => p.text).join('\n');
 
   return {
     status,
     url: policy?.url ?? null,
     subprocessorsUrl: subprocessors?.url ?? null,
-    namedVendorIds: status === 'read' ? [...vendorsNamedIn(text)].sort() : [],
+    cookiePageUrls: status === 'read' ? cookiePages.map((p) => p.url) : [],
+    namedVendorIds: status === 'read' ? [...vendorsNamedIn(allText)].sort() : [],
   };
 }
